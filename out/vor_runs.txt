@@ -1,0 +1,1 @@
+out/sana_512_s0.5_vor_seed2 out/turbo_512_s0.75_vor_seed5 out/sdxl_512_s0.5_vor_seed3 out/sana_512_s0.5_vor_seed1 out/turbo_512_s0.75_vor_seed6 out/sdxl_512_s0.5_vor_seed4

@@ -5,6 +5,8 @@ ai-hacking/
 out/**
 !out/**/
 !out/**/*.md
+!out/**/runs.txt
+!out/vor_runs.txt
 out/share/00_NOTES.md
 *.pth
 *.safetensors

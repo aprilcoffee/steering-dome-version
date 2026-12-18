@@ -1,0 +1,5 @@
+sdturbo 0.8 4
+sdxl 0.85 25
+sd21 0.65 50
+sd15 0.85 40
+refiner 0.85 40
