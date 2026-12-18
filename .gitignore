@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+ai-hacking/
+# renders, videos and weights stay local; keep only the notes
+out/**
+!out/**/
+!out/**/*.md
+out/share/00_NOTES.md
+*.pth
+*.safetensors
+*.mp4
