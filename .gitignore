@@ -11,3 +11,6 @@ out/share/00_NOTES.md
 *.pth
 *.safetensors
 *.mp4
+
+# test tracks are made by tools/make_sounds.py
+audio/*.wav

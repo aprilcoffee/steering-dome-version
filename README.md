@@ -1,126 +1,136 @@
 # Steering
 
-Promptless diffusion feedback for a fulldome. The dome is split into 37 hexagon cells; each cell is its own
-image-to-image loop (empty prompt, no CFG) that keeps re-reading its own output. Sound decides which cells move,
-how hard, and with which model. Silence leaves the loops to drift on their own.
+Promptless diffusion feedback for a fulldome, driven by sound. Image models run in loops with an empty prompt,
+re-reading their own output; what they drift towards is the residue of their training. The sound steers the
+loops: where they show, how fast they change, how hard they are pushed, which model runs, and in what colour.
+When the sound stops, nobody steers.
 
-Research notes, results and the history of every series are in [NOTES.md](NOTES.md) (Traditional Chinese).
-Rendered frames and videos are not in the repo: they are written to `out/` and stay local.
+- `steering/`: the engine (layers of feedback loops composited on the dome, in real time order, straight to mp4)
+- `scenes/`: one file per piece or experiment; a scene says which layers run and how the sound drives them
+- `tools/`: test sounds, contact sheets, dome mock-ups, benchmarks
+- `docs/`: [critique](docs/critique.md) of the earlier versions, [experiments](docs/experiments.md) and results
+- `legacy/`: the first experiments (December 2026), kept runnable; see [NOTES.md](NOTES.md) (Traditional Chinese)
+
+Rendered videos and frames are not in the repo: they go to `out/`, which stays local.
 
 ## Requirements
 
-- Windows or Linux with an NVIDIA GPU. Developed on an RTX 4090 (24 GB). Running several models at once
-  (`form.py`, `pulse.py`) needs about 20 GB of VRAM.
+- An NVIDIA GPU with 12 GB or more (developed on an RTX 4090, 24 GB). Windows or Linux.
 - Python 3.12 and [uv](https://docs.astral.sh/uv/).
-- `bash` for the `.sh` scripts (Git Bash on Windows).
-- About 40 GB of disk for the model weights, plus room for frames (a 30 s run is 0.2 to 1 GB of JPEGs).
+- About 30 GB of disk for the model weights.
 
 ## Setup
 
 ```sh
-uv sync                      # creates .venv with torch (CUDA 12.8), diffusers and the rest from uv.lock
+uv sync    # creates .venv with torch (CUDA 12.8), diffusers and the rest, as pinned in uv.lock
 ```
 
-**Model weights.** The scripts run with `HF_HUB_OFFLINE=1`, so they only use weights already in the
-Hugging Face cache. Download them once:
+The code runs with `HF_HUB_OFFLINE=1` and only uses weights already in the Hugging Face cache. Download them once
+(only the models your scenes use are needed; the first four plus the two TAESD decoders cover all scenes here):
 
 ```sh
-.venv/Scripts/hf download stable-diffusion-v1-5/stable-diffusion-v1-5
-.venv/Scripts/hf download sd2-community/stable-diffusion-2-1-base
 .venv/Scripts/hf download stabilityai/sd-turbo
 .venv/Scripts/hf download stabilityai/sdxl-turbo
-.venv/Scripts/hf download stabilityai/stable-diffusion-xl-base-1.0
-.venv/Scripts/hf download stabilityai/stable-diffusion-xl-refiner-1.0
+.venv/Scripts/hf download stable-diffusion-v1-5/stable-diffusion-v1-5
+.venv/Scripts/hf download sd2-community/stable-diffusion-2-1-base
+.venv/Scripts/hf download madebyollin/taesd
+.venv/Scripts/hf download madebyollin/taesdxl
 .venv/Scripts/hf download madebyollin/sdxl-vae-fp16-fix
-.venv/Scripts/hf download Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers
 ```
 
-Only the models a script uses are needed. The sound-driven versions use the first four.
-On Linux, use `.venv/bin/` instead of `.venv/Scripts/`.
+On Linux use `.venv/bin/` instead of `.venv/Scripts/`. The commands below use the Windows form.
 
-**Real-ESRGAN.** Merged blocks are enlarged with Real-ESRGAN x4plus. Put `RealESRGAN_x4plus.pth` (from the
-[Real-ESRGAN releases](https://github.com/xinntao/Real-ESRGAN/releases)) at `out/weights/RealESRGAN_x4plus.pth`.
-
-## Quick start: one sound-driven run
+## Quick start
 
 ```sh
-# 1. a 30 s test track (drone, kick, plucks, ticks, a real silence at 18 to 21 s)
-.venv/Scripts/python make_test_audio2.py out/audio/test2.wav
+# test tracks: drone, noise and ambient, 60 s each, with silences (for testing only)
+.venv/Scripts/python tools/make_sounds.py audio
 
-# 2. render frames (version C, about 25 min on a 4090)
-.venv/Scripts/python pulse.py out/pulse/test out/audio/test2.wav
+# render a scene against a sound: 1920x1920 fisheye, 30 fps, with the sound, about 4 minutes on a 4090
+.venv/Scripts/python -m steering.render scenes/emerge.py audio/drone.wav out/exp/emerge_drone
 
-# 3. encode a 1920x1920, 60 fps h264 with the sound (last argument = generations per second of the run)
-bash encode_sound.sh out/pulse/test out/audio/test2.wav out/share/pulse_test.mp4 12
+# a quick look: 15 seconds from 40 s in, at half size
+.venv/Scripts/python -m steering.render scenes/emerge.py audio/drone.wav out/exp/try --start 40 --seconds 15 --size 960
 
-# 4. still mock-ups of the dome (outside view and seat view) from any frames
-.venv/Scripts/python dome_shots.py out/dome_shots/pulse out/pulse/test/0200.jpg out/pulse/test/0285.jpg
+# contact sheet of one or more runs (one row each, a still every 4 s)
+.venv/Scripts/python tools/sheet.py out/exp/sheet.jpg out/exp/emerge_drone out/exp/window_drone
+
+# dome mock-ups (outside view and a seat looking up) from any stills
+.venv/Scripts/python tools/dome_shots.py out/shots out/exp/emerge_drone/stills/0044.0.jpg
 ```
 
-Any WAV works in place of the test track. Each run also writes `info.json` next to its frames with the
-settings, the sections it found and the render time.
+Each render writes `<out>.mp4`, `<out>/stills/` (a still every 2 s) and `<out>/info.json`. The json holds the
+scene's full source code, the sound file, the settings, the git commit and the timings, so every run can be
+repeated or compared later. Use any WAV or MP3 in place of the test tracks.
 
-## The sound-driven versions
+## How it works
 
-All four read the sound with `listen.py` (three bands: low 20 to 200 Hz, mid 200 to 2500 Hz, high 2500 to
-16000 Hz; a level and hits per band; sections and silences) and draw on the 37-cell stage in `stage.py`.
+**Layers.** A scene is a list of layers drawn over black, first to last. A layer is one feedback system:
 
-| Script | Idea | Rate | Typical command |
-|---|---|---|---|
-| `rings.py` (A) | Band = ring: low drives the centre and ring 1, mid ring 2, high the rim. Each hit takes the next cell clockwise. | 12/s | `rings.py out/rings/x song.wav` |
-| `form.py` (B) | Form = style: each section brings a new model, spiralling out from the centre. Silence = every cell drifts unsteered. | 6/s | `form.py out/form/x song.wav` |
-| `pulse.py` (C) | A and B together, plus light: each ring's brightness follows its band, hit cells flash. Noise after a silence so the next model has material. | 12/s | `pulse.py out/pulse/x song.wav` |
-| `bloom.py` | Cells lit one by one by the sound; the style changes when all 37 are lit. | 6/s | `bloom.py out/bloom/x song.wav --gps 6 --rate 4` |
-| `sound.py` | First version: loudness = strength, hits = noise. | 6 to 12/s | `sound.py out/sound/x song.wav --model sdturbo --steps 8 --gps 6` |
+- `shape="hex"`: 37 hexagon cells (centre, then rings of 6, 12, 18), each its own loop, each picture turned so
+  its top faces the rim
+- `shape="whole"`: one picture over the whole dome, optionally turning (`spin`)
 
-Useful `pulse.py` options (see `--help`):
+Each layer has a model, strength and steps, and its own **rate** in generations per second. Between two
+generations a cell shows an eased blend of its last two pictures at 30 fps, so a layer at 0.2 generations a
+second morphs slowly like weather and one at 8 a second reacts at once. Cells that are invisible do not
+generate, so black costs nothing.
 
-- `--light 0.35 0.9`: ring brightness in silence and at full level
-- `--flash 0.45`, `--decay 0.4`: how bright a hit cell flashes, and how fast it fades (seconds)
-- `--drift 0.45`: how much the cells move in silence
-- `--wave 1.5`: seconds for a new style to reach the rim
+**Driving.** Every parameter can be a number or a function of the frame `i`. The sound features (in
+`steering/audio.py`, all 0 to 1 per frame) are made for ambient, drone and noise as much as for beats:
 
-The model sequence is `STYLES` at the top of `form.py`: `(model, strength, steps)` per section.
-Model names: `sd15`, `sd21`, `sdturbo`, `turbo` (SDXL-Turbo), `sdxl`, `refiner`, `sana`.
-
-Use 6 generations per second or fewer for slow models (SD1.5, SD2.1, Refiner); `encode_sound.sh` then fills
-the frames in between with cross-fades. At 12 or more there is no blending, which keeps hits sharp.
-
-## Mosaics without sound
-
-```sh
-.venv/Scripts/python mosaic.py out/mosaic/x --model sd15 --shape hex --strength 0.6 --steps 55   # random merges
-.venv/Scripts/python mosaic.py out/mosaic/x --shape hex --dry                                    # only draw the plan
-sh queue.sh         # every line of out/mosaic/runs.txt, squares and hexagons
-sh queue_calm.sh    # every line of out/calm/runs.txt, with the slow "calm" plan
-```
-
-A `runs.txt` line is `model strength steps`, for example `sd21 0.65 50`. Finished runs are skipped.
-
-## Other scripts
-
-| Script | What it does |
+| Feature | Meaning |
 |---|---|
-| `feedback.py` | Single whole-dome feedback with SDXL, SDXL-Turbo, Refiner or Sana, up to 5120 px |
-| `paper_grid.py` | Repeats the single-image test of the paper's Figure 6 (512 px, 75 iterations) |
-| `voronoi.py`, `flock.py`, `hive.py` | Moving Voronoi cells; 5000 bird-shaped cells |
-| `upscale.py`, `upscale_run.py` | Real-ESRGAN enlargement of finished frames |
-| `dome.py` | Cut a run into a fulldome circle and encode it (up to 5120, h264 or hevc) |
-| `dome_preview.html` | Interactive dome viewer in the browser: open it, then load a fisheye mp4 |
-| `dome_shots.py` | Still mock-ups (outside and seat view) from fisheye frames, same geometry as the viewer |
-| `sheet.py`, `dome_sheet.py`, `compare*.py`, `ladder.py` | Contact sheets and comparisons |
-| `bench.py` | Seconds per 512 picture, plain against compiled |
-| `make_test_audio.py`, `make_test_audio2.py` | Synthetic test tracks |
-| `encode.sh`, `encode_sound.sh` | Frames to h264 mp4, without and with sound |
+| `level`, `low`, `mid`, `high` | loudness overall and per band (one shared reference, so the balance shows) |
+| `noise` | noisiness: 0 for tones and drones, 1 for noise, filtered or not |
+| `bright` | spectral centroid on a log scale |
+| `onset` | attacks |
+| `silent`, `section` | silences, and a section count that steps at silences and big changes |
 
-## Output format
+`steering/drive.py` has the mappings used by the scenes: `smooth` (attack and release in seconds), `contrast`
+(the sound against its own last seconds, so a steady sound reads as calm however loud), `by_ring` (each ring
+follows a band), `reveal` (cells appear one by one as a level rises), `sparks` (random cells flare on attacks).
 
-Frames are 1920x1920 fisheye (FullDome): the centre is the zenith, the rim is the horizon, and the bottom of the
-image is the front of the dome. The venue (C-LAB FVL DOME) plays HAP at 5120, 6144 or 8192 px.
-`dome.py` already writes 5120 masters; the sound-driven versions still stop at 1920.
+**Masks and colour.** A layer can be seen only through `Blobs` (large soft shapes whose size follows a
+function), a `Band` (a soft ring between horizon and zenith), or `Luma` (another layer's brightness, which can
+be a hidden layer: one model's shapes become the window onto another model). `grade` sets saturation, exposure,
+tint and gamma per frame. `models_by_section` switches a layer's model, with a new seed, at each section.
+
+**Speed.** The loops feed back in latent space (no VAE encode per step) and decode with TAESD for display.
+Together that is about 6 times faster than the pixel loop. Measured on an RTX 4090 at 512, batch of 8: SD-Turbo
+0.07 s per step, SDXL-Turbo 0.19 s, SD1.5 and SD2.1 about 0.5 s at 12 denoising steps. A 60 s scene renders in
+3 to 6 minutes. `tools/bench_models.py` measures your own GPU.
+
+**Strength is a dial between abstract and figurative.** In the latent loop, SD-Turbo at strength 0.6 settles
+into stripes and dots; at 0.8 into rooms, maps and flowers. SDXL-Turbo below about 0.6 collapses into smooth
+colour fields (useful as a mask), and needs 0.7 to 0.75 for content. SD1.5 and SD2.1 need 10 or more real
+denoising steps (steps × strength). See [docs/experiments.md](docs/experiments.md).
+
+## Writing a scene
+
+```python
+# scenes/mine.py
+from steering.drive import ease, smooth
+from steering.dome import Blobs
+from steering.layers import Layer
+
+def build(a, dome):                       # a: the sound features, dome: the geometry (dome.ring, dome.n)
+    slow = smooth(a, a.level, 2.0, 4.0)   # rises over 2 s, falls over 4 s
+    return [
+        Layer("ground", shape="whole", model="sd15", strength=0.75, steps=16, warmup=30,
+              rate=lambda i: 0.2 + 0.8 * slow[i],          # generations per second
+              alpha=lambda i: ease(slow[i], 0.05, 0.5),    # black in silence
+              mask=Blobs(size=lambda i: slow[i]),
+              grade=lambda i: dict(sat=0.4 + 0.6 * slow[i])),
+    ]
+```
+
+Models: `sdturbo`, `turbo` (SDXL-Turbo), `sd15`, `sd21`, `sdxl`, `refiner`.
 
 ## Notes
 
-- Content safety: the safety checker is replaced by a pass-through so the loops are not cut off. Check every frame
-  of a render before showing it in public.
-- `ai-hacking/` is a separate repository (the 2023 AI Hacking seminar code) and is not part of this one.
+- Output is a 1920x1920 fisheye master (centre = zenith, bottom = front). The C-LAB dome plays HAP at 5120 to
+  8192 px; upscaling and HAP export are not built yet.
+- The safety checker is a pass-through, so the loops are not cut off. Check every frame of a render before
+  showing it in public.
+- `ai-hacking/` is a separate repository and not part of this one.
